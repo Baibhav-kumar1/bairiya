@@ -696,11 +696,19 @@ authRouter.post('/otp/request', otpLimiter, async (req, res, next) => {
       },
     });
 
-    if (env.NODE_ENV !== 'production' && env.DEV_EXPOSE_OTP) {
+    // HTTPS APIs (Brevo/Resend) respond in ~300ms so await directly for clear delivery diagnostics
+    if (env.BREVO_API_KEY || env.RESEND_API_KEY || (env.NODE_ENV !== 'production' && env.DEV_EXPOSE_OTP)) {
       const dispatch = await dispatchOtp(normalizedTarget, channel, purpose, code);
+      if (!dispatch.delivered) {
+        res.status(502).json({
+          error: 'Email delivery failed. Check Brevo/Resend API key and verified sender email on Render.',
+          provider: dispatch.provider,
+        });
+        return;
+      }
       res.json({
         success: true,
-        message: 'If the account is eligible, a verification code has been dispatched.',
+        message: 'Verification code sent to your email.',
         provider: dispatch.provider,
         ...(dispatch.devCode ? { devOtpCode: dispatch.devCode } : {}),
       });

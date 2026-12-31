@@ -72,14 +72,16 @@ export async function dispatchOtp(
     // Brevo HTTPS API (port 443 — free 300 emails/day, works on Render Free tier & sends to ANY email!)
     if (env.BREVO_API_KEY) {
       try {
-        const fromMatch = env.SMTP_FROM.match(/^(.*)<(.+)>$/);
-        const senderName = fromMatch ? fromMatch[1].trim().replace(/^"|"$/g, '') : 'Bairiya';
-        const senderEmail = fromMatch ? fromMatch[2].trim() : env.SMTP_USER || 'no-reply@bairiya.app';
+        const cleanFrom = (env.SMTP_FROM || '').trim().replace(/^["']|["']$/g, '');
+        const fromMatch = cleanFrom.match(/^(.*)<([^>]+)>/);
+        const senderName = (fromMatch ? fromMatch[1].trim().replace(/^["']|["']$/g, '') : 'Bairiya') || 'Bairiya';
+        const senderEmail = (fromMatch ? fromMatch[2].trim() : cleanFrom.includes('@') ? cleanFrom : env.SMTP_USER).trim();
         const res = await fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'POST',
           headers: {
-            'api-key': env.BREVO_API_KEY,
+            'api-key': env.BREVO_API_KEY.trim(),
             'Content-Type': 'application/json',
+            Accept: 'application/json',
           },
           body: JSON.stringify({
             sender: { name: senderName, email: senderEmail },
@@ -90,9 +92,11 @@ export async function dispatchOtp(
           }),
         });
         if (!res.ok) {
-          logger.warn({ status: res.status }, 'Brevo API returned non-OK');
+          const errText = await res.text().catch(() => '');
+          logger.warn({ status: res.status, senderEmail, errText }, 'Brevo API returned non-OK');
           return { delivered: false, provider: 'brevo-error' };
         }
+        logger.info({ senderEmail, purpose }, 'OTP email delivered via Brevo API');
         return { delivered: true, provider: 'brevo' };
       } catch (err) {
         logger.warn({ err }, 'Brevo API error');
