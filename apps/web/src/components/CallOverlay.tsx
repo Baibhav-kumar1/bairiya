@@ -73,19 +73,33 @@ export function CallOverlay({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // Play ringtone for incoming calls & gentle ringback tone for outgoing calls
+  // Play ringtone for incoming calls, update tab title, & auto-timeout after 45s (like WhatsApp)
   useEffect(() => {
+    const prevTitle = document.title;
     if (incomingCall && !activeCall) {
+      document.title = `Incoming ${incomingCall.callType === 'VIDEO' ? 'video' : 'voice'} call — Bairiya`;
       void startIncomingRingtone();
-      return () => stopRingtone();
+      const timeout = window.setTimeout(() => {
+        onRejectIncoming();
+      }, 45_000);
+      return () => {
+        window.clearTimeout(timeout);
+        document.title = prevTitle;
+        stopRingtone();
+      };
     }
     if (activeCall && activeCall.direction === 'outgoing' && callState === 'connecting') {
+      document.title = `Calling ${activeCall.peerName}... — Bairiya`;
       startRingbackTone();
-      return () => stopRingtone();
+      return () => {
+        document.title = prevTitle;
+        stopRingtone();
+      };
     }
     stopRingtone();
+    document.title = prevTitle;
     return undefined;
-  }, [incomingCall, activeCall, callState]);
+  }, [incomingCall, activeCall, callState, onRejectIncoming]);
 
   const cleanupMedia = useCallback(() => {
     stopRingtone();

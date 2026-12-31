@@ -93,6 +93,8 @@ export function setSelectedMessageTone(preset: MessageTonePreset) {
 // =======================================
 
 let sharedCtx: AudioContext | null = null;
+let audioUnlocked = false;
+
 function getAudioContext(): AudioContext | null {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -103,6 +105,34 @@ function getAudioContext(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Unlocks Web Audio on the user's first click/tap so incoming call ringtones
+ * and message sounds play reliably even when the user is idle on another tab.
+ */
+export function initAudioAutoUnlock() {
+  if (typeof window === 'undefined' || audioUnlocked) return;
+  const unlock = () => {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'running') {
+      audioUnlocked = true;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    } else if (ctx) {
+      // Play a 1-sample silent buffer to satisfy strict iOS Safari autoplay gate
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      audioUnlocked = true;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
 }
 
 function playNote(ctx: AudioContext, freq: number, startOffset: number, duration: number, type: OscillatorType = 'sine', peak = 0.16) {
@@ -143,10 +173,24 @@ function playCallPresetBurst(preset: Exclude<CallTonePreset, 'custom'>) {
 }
 
 let activeLoopTimer: number | null = null;
+let activeVibrateTimer: number | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 
+function stopVibration() {
+  if (activeVibrateTimer !== null) {
+    window.clearInterval(activeVibrateTimer);
+    activeVibrateTimer = null;
+  }
+  try {
+    navigator.vibrate?.(0);
+  } catch {
+    // unsupported
+  }
+}
+
 export function stopRingtone() {
+  stopVibration();
   if (activeLoopTimer !== null) {
     window.clearInterval(activeLoopTimer);
     activeLoopTimer = null;
@@ -164,6 +208,17 @@ export function stopRingtone() {
 
 export async function startIncomingRingtone(overridePreset?: CallTonePreset) {
   stopRingtone();
+  // WhatsApp-style repeating vibration on mobile browsers
+  const buzz = () => {
+    try {
+      navigator.vibrate?.([450, 250, 450, 800]);
+    } catch {
+      // unsupported
+    }
+  };
+  buzz();
+  activeVibrateTimer = window.setInterval(buzz, 2000);
+
   const preset = overridePreset ?? getSelectedCallTone();
 
   if (preset === 'custom') {
@@ -198,16 +253,26 @@ export function startRingbackTone() {
   activeLoopTimer = window.setInterval(burst, 3200);
 }
 
-export async function playMessageSound(overridePreset?: MessageTonePreset) {
+export async function playMessageSound(overridePreset?: MessageTonePreset, soft = false) {
   const preset = overridePreset ?? getSelectedMessageTone();
   if (preset === 'silent') return;
+
+  if (!soft) {
+    try {
+      navigator.vibrate?.(80);
+    } catch {
+      // unsupported
+    }
+  }
+
+  const vol = soft ? 0.3 : 0.75;
 
   if (preset === 'custom') {
     const custom = await getCustomSound('message');
     if (custom) {
       const url = URL.createObjectURL(new Blob([custom.data], { type: custom.type }));
       const audio = new Audio(url);
-      audio.volume = 0.75;
+      audio.volume = vol;
       audio.onended = () => URL.revokeObjectURL(url);
       audio.play().catch(() => URL.revokeObjectURL(url));
       return;
@@ -216,14 +281,15 @@ export async function playMessageSound(overridePreset?: MessageTonePreset) {
 
   const ctx = getAudioContext();
   if (!ctx) return;
+  const scale = soft ? 0.45 : 1;
   if (preset === 'ding') {
-    playNote(ctx, 1046.5, 0, 0.35, 'sine', 0.12); // C6
+    playNote(ctx, 1046.5, 0, 0.35, 'sine', 0.12 * scale); // C6
   } else if (preset === 'note') {
-    playNote(ctx, 659.25, 0, 0.15, 'sine', 0.11); // E5
-    playNote(ctx, 880.0, 0.1, 0.25, 'sine', 0.12); // A5
+    playNote(ctx, 659.25, 0, 0.15, 'sine', 0.11 * scale); // E5
+    playNote(ctx, 880.0, 0.1, 0.25, 'sine', 0.12 * scale); // A5
   } else {
     // 'pop' default crisp Bairiya message chime
-    playNote(ctx, 783.99, 0, 0.09, 'sine', 0.12); // G5
-    playNote(ctx, 1046.5, 0.06, 0.18, 'sine', 0.12); // C6
+    playNote(ctx, 783.99, 0, 0.09, 'sine', 0.12 * scale); // G5
+    playNote(ctx, 1046.5, 0.06, 0.18, 'sine', 0.12 * scale); // C6
   }
 }

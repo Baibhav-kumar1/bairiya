@@ -336,6 +336,12 @@ export function ChatWorkspace({ initialSection = 'chats' }: { initialSection?: S
     }
   }, [section, signalStore, conversations, user]);
 
+  // Update browser tab title with unread count like WhatsApp Web
+  useEffect(() => {
+    const totalUnread = conversations.reduce((sum, c) => sum + (c.isMuted ? 0 : c.unreadCount), 0);
+    document.title = totalUnread > 0 ? `(${totalUnread}) Bairiya` : 'Bairiya — End-to-End Encrypted Messaging';
+  }, [conversations]);
+
   // Live user search
   useEffect(() => {
     const q = searchQuery.trim();
@@ -366,6 +372,14 @@ export function ChatWorkspace({ initialSection = 'chats' }: { initialSection?: S
             method: 'POST',
             body: JSON.stringify({ seq: msg.serverSeq }),
           }).catch(() => {});
+          const targetConv = conversationsRef.current.find((c) => c.id === msg.conversationId);
+          if (user.notifications.soundEnabled && !targetConv?.isMuted) {
+            // Subtle pop when actively viewing the chat; full alert if tab is hidden/unfocused (like WhatsApp)
+            void playMessageSound(undefined, !document.hidden && document.hasFocus());
+          }
+          if (document.hidden && user.notifications.desktopNotifications && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('Bairiya', { body: 'New encrypted message', icon: '/bairiya-icon.svg' });
+          }
         }
       } else if (msg.senderId !== user.id) {
         socket.emit('message:delivered', { conversationId: msg.conversationId, messageId: msg.id });

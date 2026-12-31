@@ -49,6 +49,8 @@ self.addEventListener('push', (event) => {
       badge: '/bairiya-icon.svg',
       tag: data.tag,
       renotify: true,
+      silent: false,
+      vibrate: [200, 100, 200],
       data: { url: data.url },
     })
   );
