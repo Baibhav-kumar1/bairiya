@@ -248,6 +248,13 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
       }
     });
 
+    socket.on('call:ready', (data: { callId: string; targetUserId: string }) => {
+      emitToUser(data.targetUserId, 'call:ready', {
+        callId: data.callId,
+        fromUserId: userId,
+      });
+    });
+
     socket.on('call:offer', (data: { callId: string; targetUserId: string; sdp: unknown }) => {
       emitToUser(data.targetUserId, 'call:offer', {
         callId: data.callId,

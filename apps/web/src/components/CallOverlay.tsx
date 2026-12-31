@@ -119,74 +119,79 @@ export function CallOverlay({
     [socket]
   );
 
-  // Start WebRTC session when activeCall mounts
+  // Start WebRTC session when activeCall mounts (race-free ready -> offer -> answer + ICE buffering)
   useEffect(() => {
     if (!activeCall || !socket) return;
     let cancelled = false;
+    let peerReady = false;
+    let offerSent = false;
+    const pendingIce: RTCIceCandidateInit[] = [];
+    let pendingOffer: { fromUserId: string; sdp: RTCSessionDescriptionInit } | null = null;
 
-    (async () => {
-      try {
-        setCallState('connecting');
-        const iceRes = await apiFetch<{ iceServers: RTCIceServer[] }>('/api/calls/ice-config');
-        const constraints: MediaStreamConstraints = {
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: activeCall.callType === 'VIDEO' ? { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
-        };
-
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
+    const flushIce = async (pc: RTCPeerConnection) => {
+      while (pendingIce.length > 0) {
+        const cand = pendingIce.shift()!;
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch {
+          // ignore stale ICE
         }
-        localStreamRef.current = stream;
-        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-
-        // Enumerate audio output devices for speaker selection
-        if (navigator.mediaDevices.enumerateDevices) {
-          const devs = await navigator.mediaDevices.enumerateDevices();
-          setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
-        }
-
-        const pc = await createPeerConnection(activeCall, iceRes.iceServers);
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-        if (activeCall.isGroup) {
-          socket.emit('call:group:join', { callId: activeCall.callId, conversationId: activeCall.conversationId });
-        }
-
-        if (activeCall.direction === 'outgoing' && activeCall.peerUserId) {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          socket.emit('call:offer', {
-            callId: activeCall.callId,
-            targetUserId: activeCall.peerUserId,
-            sdp: offer,
-          });
-        }
-      } catch (err) {
-        setMediaError(err instanceof Error ? err.message : 'Camera or microphone access denied.');
-        setCallState('error');
       }
-    })();
+    };
+
+    const sendOfferIfReady = async () => {
+      const pc = pcRef.current;
+      if (cancelled || activeCall.direction !== 'outgoing' || !activeCall.peerUserId || !pc || !peerReady || offerSent) return;
+      offerSent = true;
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit('call:offer', {
+        callId: activeCall.callId,
+        targetUserId: activeCall.peerUserId,
+        sdp: offer,
+      });
+    };
+
+    const processOffer = async (data: { fromUserId: string; sdp: RTCSessionDescriptionInit }) => {
+      const pc = pcRef.current;
+      if (!pc) {
+        pendingOffer = data;
+        return;
+      }
+      await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      await flushIce(pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socket.emit('call:answer', { callId: activeCall.callId, targetUserId: data.fromUserId, sdp: answer });
+    };
+
+    const onReady = (data: { callId: string }) => {
+      if (data.callId !== activeCall.callId) return;
+      peerReady = true;
+      void sendOfferIfReady();
+    };
 
     const onOffer = async (data: { callId: string; fromUserId: string; sdp: RTCSessionDescriptionInit }) => {
-      if (data.callId !== activeCall.callId || !pcRef.current) return;
-      await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
-      const answer = await pcRef.current.createAnswer();
-      await pcRef.current.setLocalDescription(answer);
-      socket.emit('call:answer', { callId: activeCall.callId, targetUserId: data.fromUserId, sdp: answer });
+      if (data.callId !== activeCall.callId) return;
+      await processOffer({ fromUserId: data.fromUserId, sdp: data.sdp });
     };
 
     const onAnswer = async (data: { callId: string; sdp: RTCSessionDescriptionInit }) => {
       if (data.callId !== activeCall.callId || !pcRef.current) return;
       await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      await flushIce(pcRef.current);
       setCallState('connected');
     };
 
     const onIce = async (data: { callId: string; candidate: RTCIceCandidateInit }) => {
-      if (data.callId !== activeCall.callId || !pcRef.current) return;
+      if (data.callId !== activeCall.callId) return;
+      const pc = pcRef.current;
+      if (!pc || !pc.remoteDescription) {
+        pendingIce.push(data.candidate);
+        return;
+      }
       try {
-        await pcRef.current.addIceCandidate(new RTCIceCandidate(data.candidate));
+        await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
       } catch {
         // ignore stale ICE
       }
@@ -199,13 +204,61 @@ export function CallOverlay({
       }
     };
 
+    // Register signaling listeners BEFORE async getUserMedia so zero events are dropped
+    socket.on('call:ready', onReady);
     socket.on('call:offer', onOffer);
     socket.on('call:answer', onAnswer);
     socket.on('call:ice-candidate', onIce);
     socket.on('call:ended', onEnded);
 
+    (async () => {
+      try {
+        setCallState('connecting');
+        const iceRes = await apiFetch<{ iceServers: RTCIceServer[] }>('/api/calls/ice-config');
+        const constraints: MediaStreamConstraints = {
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: activeCall.callType === 'VIDEO' ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+        };
+
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+
+        if (navigator.mediaDevices.enumerateDevices) {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
+        }
+
+        const pc = await createPeerConnection(activeCall, iceRes.iceServers);
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+        if (activeCall.isGroup) {
+          socket.emit('call:group:join', { callId: activeCall.callId, conversationId: activeCall.conversationId });
+        }
+
+        if (activeCall.direction === 'incoming' && activeCall.peerUserId) {
+          socket.emit('call:ready', { callId: activeCall.callId, targetUserId: activeCall.peerUserId });
+          if (pendingOffer) {
+            const buffered = pendingOffer;
+            pendingOffer = null;
+            await processOffer(buffered);
+          }
+        } else if (activeCall.direction === 'outgoing') {
+          await sendOfferIfReady();
+        }
+      } catch (err) {
+        setMediaError(err instanceof Error ? err.message : 'Camera or microphone access denied.');
+        setCallState('error');
+      }
+    })();
+
     return () => {
       cancelled = true;
+      socket.off('call:ready', onReady);
       socket.off('call:offer', onOffer);
       socket.off('call:answer', onAnswer);
       socket.off('call:ice-candidate', onIce);
@@ -215,7 +268,7 @@ export function CallOverlay({
       }
       cleanupMedia();
     };
-  }, [activeCall, socket, myUserId, cleanupMedia, createPeerConnection, facingMode, onEndCall]);
+  }, [activeCall, socket, myUserId, cleanupMedia, createPeerConnection, onEndCall]);
 
   // Call duration timer
   useEffect(() => {
