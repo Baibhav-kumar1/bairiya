@@ -29,6 +29,7 @@ export function getIceServers() {
 callsRouter.get('/ice-config', (_req, res) => {
   res.json({
     iceServers: getIceServers(),
+    turnConfigured: Boolean(env.TURN_URLS && env.TURN_USERNAME && env.TURN_CREDENTIAL),
     sfu: {
       provider: env.SFU_PROVIDER,
       configured: env.SFU_PROVIDER !== 'mesh' && Boolean(env.SFU_URL),

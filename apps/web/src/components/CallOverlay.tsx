@@ -81,7 +81,11 @@ export function CallOverlay({
 
   const createPeerConnection = useCallback(
     async (call: ActiveCallSession, iceServers: RTCIceServer[]) => {
-      const pc = new RTCPeerConnection({ iceServers });
+      const pc = new RTCPeerConnection({
+        iceServers,
+        iceCandidatePoolSize: 4,
+        bundlePolicy: 'max-bundle',
+      });
       pcRef.current = pc;
 
       pc.onicecandidate = (ev) => {
@@ -204,12 +208,20 @@ export function CallOverlay({
       }
     };
 
+    const onOnline = () => {
+      if (pcRef.current && pcRef.current.connectionState !== 'connected') {
+        setCallState('reconnecting');
+        pcRef.current.restartIce();
+      }
+    };
+
     // Register signaling listeners BEFORE async getUserMedia so zero events are dropped
     socket.on('call:ready', onReady);
     socket.on('call:offer', onOffer);
     socket.on('call:answer', onAnswer);
     socket.on('call:ice-candidate', onIce);
     socket.on('call:ended', onEnded);
+    window.addEventListener('online', onOnline);
 
     (async () => {
       try {
@@ -263,6 +275,7 @@ export function CallOverlay({
       socket.off('call:answer', onAnswer);
       socket.off('call:ice-candidate', onIce);
       socket.off('call:ended', onEnded);
+      window.removeEventListener('online', onOnline);
       if (activeCall.isGroup) {
         socket.emit('call:group:leave', { callId: activeCall.callId });
       }
