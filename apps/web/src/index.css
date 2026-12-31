@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Subtle dot-grid chat background */
+@layer utilities {
+  .chat-canvas-dark {
+    background-color: #0b1318;
+    background-image: radial-gradient(rgba(26, 163, 144, 0.08) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  .chat-canvas-light {
+    background-color: #eff4f2;
+    background-image: radial-gradient(rgba(15, 118, 110, 0.08) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
+.dark .chat-canvas-light {
+  background-color: #0b1318;
+  background-image: radial-gradient(rgba(26, 163, 144, 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Refined thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+.glass-panel {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}

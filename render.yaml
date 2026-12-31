@@ -1,0 +1,56 @@
+# Render Blueprint for Bairiya Backend + PostgreSQL
+# Deploy by connecting your GitHub repo in Render -> New -> Blueprint
+services:
+  - type: web
+    name: bairiya-server
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    buildCommand: npm ci --include=dev && npm run build -w @bairiya/shared && npm run db:generate -w @bairiya/server && npm run build -w @bairiya/server && npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma
+    startCommand: node apps/server/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bairiya-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CSRF_SECRET
+        generateValue: true
+      # Replace with a 64-char hex string from: openssl rand -hex 32
+      - key: MASTER_ENCRYPTION_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      # Use "none" when frontend (Vercel) & backend (Render) are on different domains
+      - key: COOKIE_SAME_SITE
+        value: "none"
+      - key: DEV_EXPOSE_OTP
+        value: "false"
+      # Update these two after creating your Vercel project!
+      - key: CLIENT_ORIGIN
+        value: https://your-bairiya-app.vercel.app
+      - key: PUBLIC_APP_URL
+        value: https://your-bairiya-app.vercel.app
+      - key: STORAGE_DRIVER
+        value: local
+      - key: LOCAL_STORAGE_DIR
+        value: .data/storage
+      - key: STUN_URLS
+        value: stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+      - key: SFU_PROVIDER
+        value: mesh
+
+databases:
+  - name: bairiya-db
+    plan: free
+    region: singapore
+    databaseName: bairiya
+    user: bairiya

@@ -1,0 +1,20 @@
+{
+  "name": "Bairiya — Secure Messaging",
+  "short_name": "Bairiya",
+  "description": "End-to-end encrypted private messaging, group chats, voice & video calls.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0f766e",
+  "background_color": "#091014",
+  "icons": [
+    {
+      "src": "/bairiya-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["communication", "social", "security"]
+}

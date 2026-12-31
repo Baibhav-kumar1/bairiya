@@ -1,0 +1,27 @@
+{
+  "name": "bairiya",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Bairiya — End-to-End Encrypted Real-Time Messaging Platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c teal,cyan \"npm run dev -w @bairiya/server\" \"npm run dev -w @bairiya/web\"",
+    "build": "npm run build -w @bairiya/shared && npm run build -w @bairiya/server && npm run build -w @bairiya/web",
+    "test": "npm run test -w @bairiya/server && npm run test -w @bairiya/web",
+    "typecheck": "npm run typecheck -w @bairiya/shared && npm run typecheck -w @bairiya/server && npm run typecheck -w @bairiya/web",
+    "db:generate": "npm run db:generate -w @bairiya/server",
+    "db:migrate": "npm run db:migrate -w @bairiya/server",
+    "db:push": "npm run db:push -w @bairiya/server",
+    "db:seed": "npm run db:seed -w @bairiya/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,594 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum PrivacyScope {
+  EVERYONE
+  CONTACTS
+  NOBODY
+}
+
+enum ContactScope {
+  EVERYONE
+  CONTACTS
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MODERATOR
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  AUDIO
+  VOICE
+  DOCUMENT
+  LOCATION
+  CONTACT
+  SYSTEM
+  CALL
+}
+
+enum EnvelopeType {
+  PREKEY
+  WHISPER
+  SENDER_KEY
+  SYSTEM
+}
+
+enum ReceiptStatus {
+  DELIVERED
+  READ
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  QUARANTINED
+}
+
+enum OtpChannel {
+  EMAIL
+  PHONE
+}
+
+enum OtpPurpose {
+  VERIFY_EMAIL
+  VERIFY_PHONE
+  LOGIN
+  RESET_PASSWORD
+}
+
+enum CallType {
+  VOICE
+  VIDEO
+}
+
+enum CallStatus {
+  RINGING
+  ACTIVE
+  ENDED
+  MISSED
+  REJECTED
+  FAILED
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  IMPERSONATION
+  SCAM
+  ILLEGAL_CONTENT
+  OTHER
+}
+
+enum SecuritySeverity {
+  INFO
+  WARN
+  CRITICAL
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  uniqueCode          String    @unique
+  email               String    @unique
+  phone               String?   @unique
+  username            String    @unique
+  displayName         String
+  bio                 String?   @default("")
+  avatarUrl           String?
+  passwordHash        String?
+  googleSub           String?   @unique
+  role                UserRole  @default(USER)
+
+  emailVerified       Boolean   @default(false)
+  phoneVerified       Boolean   @default(false)
+  onboardingComplete  Boolean   @default(false)
+
+  twoFactorEnabled    Boolean   @default(false)
+  twoFactorSecretEnc  String?
+  recoveryCodesHash   String[]  @default([])
+
+  isSuspended         Boolean   @default(false)
+  suspendedReason     String?
+  suspendedAt         DateTime?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+
+  // Privacy Settings
+  showLastSeen            PrivacyScope @default(EVERYONE)
+  showOnlineStatus        PrivacyScope @default(EVERYONE)
+  showProfilePhoto        PrivacyScope @default(EVERYONE)
+  readReceiptsEnabled     Boolean      @default(true)
+  typingIndicatorsEnabled Boolean      @default(true)
+  allowDirectMessagesFrom ContactScope @default(EVERYONE)
+  allowGroupInvitesFrom   ContactScope @default(EVERYONE)
+
+  // Notification Settings (no sensitive content by default)
+  pushEnabled          Boolean @default(true)
+  soundEnabled         Boolean @default(true)
+  showMessagePreview   Boolean @default(false)
+  callNotifications    Boolean @default(true)
+  groupMentionsOnly    Boolean @default(false)
+  desktopNotifications Boolean @default(true)
+
+  lastSeenAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  devices              Device[]
+  sessions             Session[]
+  loginHistory         LoginHistory[]
+  keyBackup            EncryptedKeyBackup?
+  memberships          ConversationMember[]
+  sentMessages         Message[]            @relation("SentMessages")
+  receivedEnvelopes    MessageEnvelope[]    @relation("ReceivedEnvelopes")
+  reactions            MessageReaction[]
+  receipts             MessageReceipt[]
+  deletedMessages      DeletedMessageForUser[]
+  uploadedAttachments  EncryptedAttachment[]
+  contactsOwned        Contact[]            @relation("ContactsOwned")
+  contactsOf           Contact[]            @relation("ContactsOf")
+  blocksInitiated      UserBlock[]          @relation("BlocksInitiated")
+  blocksReceived       UserBlock[]          @relation("BlocksReceived")
+  reportsFiled         Report[]             @relation("ReportsFiled")
+  reportsAgainst       Report[]             @relation("ReportsAgainst")
+  reportsResolved      Report[]             @relation("ReportsResolved")
+  callsInitiated       CallLog[]            @relation("CallsInitiated")
+  callParticipations   CallParticipant[]
+  pushSubscriptions    PushSubscription[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]           @relation("AuditActor")
+  securityEvents       SecurityEvent[]
+  createdConversations Conversation[]       @relation("ConversationCreator")
+
+  @@index([username])
+  @@index([uniqueCode])
+  @@index([role])
+  @@index([createdAt])
+}
+
+model Device {
+  id                   String    @id @default(uuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceName           String
+  platform             String    @default("web")
+  userAgent            String?
+  signalRegistrationId Int?
+  identityKeyPub       String?
+  lastActiveAt         DateTime  @default(now())
+  isRevoked            Boolean   @default(false)
+  createdAt            DateTime  @default(now())
+
+  signedPreKeys   SignedPreKey[]
+  oneTimePreKeys  OneTimePreKey[]
+  sessions        Session[]
+  sentMessages    Message[]
+  envelopes       MessageEnvelope[]
+  pushSubs        PushSubscription[]
+  loginHistory    LoginHistory[]
+
+  @@index([userId, isRevoked])
+}
+
+model SignedPreKey {
+  id        String   @id @default(uuid())
+  deviceId  String
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  keyId     Int
+  publicKey String
+  signature String
+  createdAt DateTime @default(now())
+
+  @@unique([deviceId, keyId])
+  @@index([deviceId, createdAt])
+}
+
+model OneTimePreKey {
+  id         String    @id @default(uuid())
+  deviceId   String
+  device     Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  keyId      Int
+  publicKey  String
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([deviceId, keyId])
+  @@index([deviceId, consumedAt])
+}
+
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId         String
+  device           Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @unique
+  ipAddress        String?
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+
+  @@index([userId, revokedAt])
+  @@index([deviceId])
+}
+
+model OtpCode {
+  id         String     @id @default(uuid())
+  target     String
+  channel    OtpChannel
+  purpose    OtpPurpose
+  codeHash   String
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([target, purpose, consumedAt])
+}
+
+model LoginHistory {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId  String?
+  device    Device?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  ipAddress String?
+  userAgent String?
+  success   Boolean
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model EncryptedKeyBackup {
+  id         String   @id @default(uuid())
+  userId     String   @unique
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ciphertext String
+  salt       String
+  iv         String
+  version    Int      @default(1)
+  kdfParams  Json
+  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @default(now())
+}
+
+model Conversation {
+  id                String           @id @default(uuid())
+  type              ConversationType
+  directKey         String?          @unique
+  title             String?
+  description       String?
+  avatarUrl         String?
+  announcement      String?
+  onlyAdminsCanPost Boolean          @default(false)
+  inviteCode        String?          @unique
+  inviteRevoked     Boolean          @default(false)
+  createdById       String?
+  createdBy         User?            @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  lastMessageAt     DateTime         @default(now())
+  messageSeq        Int              @default(0)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  members     ConversationMember[]
+  messages    Message[]
+  attachments EncryptedAttachment[]
+  calls       CallLog[]
+  reports     Report[]
+
+  @@index([type, lastMessageAt])
+}
+
+model ConversationMember {
+  id                String       @id @default(uuid())
+  conversationId    String
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role              MemberRole   @default(MEMBER)
+  isPinned          Boolean      @default(false)
+  isArchived        Boolean      @default(false)
+  isMuted           Boolean      @default(false)
+  mutedUntil        DateTime?
+  lastReadMessageId String?
+  lastReadSeq       Int          @default(0)
+  lastReadAt        DateTime?
+  joinedAt          DateTime     @default(now())
+  leftAt            DateTime?
+
+  @@unique([conversationId, userId])
+  @@index([userId, leftAt, isArchived])
+}
+
+model Message {
+  id              String       @id @default(uuid())
+  clientMessageId String       @unique
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId        String
+  sender          User         @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  senderDeviceId  String?
+  senderDevice    Device?      @relation(fields: [senderDeviceId], references: [id], onDelete: SetNull)
+  messageType     MessageType  @default(TEXT)
+  replyToId       String?
+  forwardedFromId String?
+  isEdited        Boolean      @default(false)
+  editedAt        DateTime?
+  isDeletedForAll Boolean      @default(false)
+  deletedAt       DateTime?
+  expiresAt       DateTime?
+  serverSeq       Int
+  createdAt       DateTime     @default(now())
+
+  envelopes   MessageEnvelope[]
+  reactions   MessageReaction[]
+  receipts    MessageReceipt[]
+  deletedFor  DeletedMessageForUser[]
+  attachments EncryptedAttachment[]
+
+  @@index([conversationId, serverSeq])
+  @@index([senderId, createdAt])
+}
+
+model MessageEnvelope {
+  id                String       @id @default(uuid())
+  messageId         String
+  message           Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  recipientUserId   String
+  recipientUser     User         @relation("ReceivedEnvelopes", fields: [recipientUserId], references: [id], onDelete: Cascade)
+  recipientDeviceId String?
+  recipientDevice   Device?      @relation(fields: [recipientDeviceId], references: [id], onDelete: SetNull)
+  envelopeType      EnvelopeType
+  ciphertext        String
+  iv                String?
+  headerJson        String?
+  createdAt         DateTime     @default(now())
+
+  @@index([messageId, recipientUserId])
+  @@index([recipientUserId, recipientDeviceId])
+}
+
+model MessageReceipt {
+  id        String        @id @default(uuid())
+  messageId String
+  message   Message       @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    ReceiptStatus
+  updatedAt DateTime      @updatedAt
+
+  @@unique([messageId, userId])
+  @@index([userId, status])
+}
+
+model MessageReaction {
+  id        String   @id @default(uuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+}
+
+model DeletedMessageForUser {
+  id        String   @id @default(uuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId])
+}
+
+model EncryptedAttachment {
+  id                String       @id @default(uuid())
+  messageId         String?
+  message           Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  conversationId    String
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  uploaderId        String
+  uploader          User         @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  storageKey        String       @unique
+  sizeBytes         Int
+  encryptedMimeType String       @default("application/octet-stream")
+  scanStatus        ScanStatus   @default(CLEAN)
+  sha256Ciphertext  String
+  createdAt         DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([messageId])
+}
+
+model Contact {
+  id            String   @id @default(uuid())
+  ownerId       String
+  owner         User     @relation("ContactsOwned", fields: [ownerId], references: [id], onDelete: Cascade)
+  contactUserId String
+  contactUser   User     @relation("ContactsOf", fields: [contactUserId], references: [id], onDelete: Cascade)
+  nickname      String?
+  isFavorite    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@unique([ownerId, contactUserId])
+  @@index([ownerId])
+}
+
+model UserBlock {
+  id        String   @id @default(uuid())
+  blockerId String
+  blocker   User     @relation("BlocksInitiated", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("BlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+  @@index([blockerId])
+  @@index([blockedId])
+}
+
+model Report {
+  id                     String        @id @default(uuid())
+  reporterId             String
+  reporter               User          @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUserId         String?
+  reportedUser           User?         @relation("ReportsAgainst", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  reportedConversationId String?
+  reportedConversation   Conversation? @relation(fields: [reportedConversationId], references: [id], onDelete: SetNull)
+  reason                 ReportReason
+  details                String?
+  status                 ReportStatus  @default(OPEN)
+  resolvedById           String?
+  resolvedBy             User?         @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolutionNote         String?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model CallLog {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  initiatorId    String
+  initiator      User         @relation("CallsInitiated", fields: [initiatorId], references: [id], onDelete: Cascade)
+  callType       CallType
+  status         CallStatus   @default(RINGING)
+  isGroup        Boolean      @default(false)
+  startedAt      DateTime     @default(now())
+  connectedAt    DateTime?
+  endedAt        DateTime?
+  durationSec    Int          @default(0)
+
+  participants CallParticipant[]
+
+  @@index([conversationId, startedAt])
+  @@index([initiatorId, startedAt])
+}
+
+model CallParticipant {
+  id        String    @id @default(uuid())
+  callLogId String
+  callLog   CallLog   @relation(fields: [callLogId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt  DateTime  @default(now())
+  leftAt    DateTime?
+
+  @@unique([callLogId, userId])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId  String?
+  device    Device?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Notification {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        String
+  title       String
+  bodyPreview String
+  referenceId String?
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorId      String?
+  actor        User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action       String
+  targetType   String
+  targetId     String?
+  metadataJson Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, action])
+}
+
+model SecurityEvent {
+  id          String           @id @default(uuid())
+  userId      String?
+  user        User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  severity    SecuritySeverity @default(INFO)
+  eventType   String
+  ipAddress   String?
+  detailsJson Json?
+  createdAt   DateTime         @default(now())
+
+  @@index([severity, createdAt])
+  @@index([userId, createdAt])
+}
