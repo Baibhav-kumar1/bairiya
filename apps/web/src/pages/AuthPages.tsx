@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ShieldCheck, Eye, EyeOff, ArrowRight, Loader2, KeyRound, MailCheck, Camera } from 'lucide-react';
 import { BairiyaLogo, Avatar } from '../components/Brand';
 import { MadeWithLove } from '../components/MadeWithLove';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { apiFetch, ApiError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import type { AuthUser } from '../types';
@@ -170,6 +171,22 @@ export function RegisterPage() {
         >
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Create Account <ArrowRight className="w-4 h-4" /></>}
         </button>
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-slate-200 dark:border-white/10" />
+          </div>
+          <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+            <span className="bg-white dark:bg-[#0f181d] px-2 text-slate-400">or</span>
+          </div>
+        </div>
+        <GoogleSignInButton
+          text="signup_with"
+          onSuccess={async (auth) => {
+            await loginSuccess(auth);
+            navigate(auth.user.onboardingComplete ? '/app' : '/onboarding');
+          }}
+          onError={(msg) => setError(msg)}
+        />
         <p className="text-xs text-center text-slate-500 dark:text-slate-400 pt-2">
           Already have an account?{' '}
           <Link to="/login" className="text-brand-600 dark:text-brand-400 font-medium hover:underline">
@@ -192,15 +209,8 @@ export function LoginPage() {
   const [useRecovery, setUseRecovery] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
   const [forgotState, setForgotState] = useState({ email: '', code: '', newPassword: '', step: 1, msg: '', devCode: '' });
-  const [googleEnabled, setGoogleEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    apiFetch<{ googleEnabled: boolean }>('/api/auth/providers')
-      .then((p) => setGoogleEnabled(p.googleEnabled))
-      .catch(() => {});
-  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -410,18 +420,22 @@ export function LoginPage() {
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Sign In <ArrowRight className="w-4 h-4" /></>}
         </button>
 
-        <div className="pt-1">
-          <button
-            type="button"
-            disabled={!googleEnabled}
-            onClick={() => {
-              if (!googleEnabled) return;
-            }}
-            className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 disabled:opacity-60 transition"
-          >
-            {googleEnabled ? 'Continue with Google' : 'Google Sign-In (configure GOOGLE_CLIENT_ID to enable)'}
-          </button>
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-slate-200 dark:border-white/10" />
+          </div>
+          <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+            <span className="bg-white dark:bg-[#0f181d] px-2 text-slate-400">or</span>
+          </div>
         </div>
+        <GoogleSignInButton
+          text="continue_with"
+          onSuccess={async (auth) => {
+            await loginSuccess(auth);
+            navigate(auth.user.onboardingComplete ? '/app' : '/onboarding');
+          }}
+          onError={(msg) => setError(msg)}
+        />
 
         <p className="text-xs text-center text-slate-500 dark:text-slate-400 pt-2">
           New to Bairiya?{' '}

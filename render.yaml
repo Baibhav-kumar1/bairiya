@@ -52,3 +52,5 @@ services:
         sync: false
       - key: SFU_PROVIDER
         value: mesh
+      - key: GOOGLE_CLIENT_ID
+        sync: false
