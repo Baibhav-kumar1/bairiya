@@ -8,6 +8,9 @@ const smtpTransporter =
         host: env.SMTP_HOST,
         port: env.SMTP_PORT,
         secure: env.SMTP_PORT === 465,
+        connectionTimeout: 6000,
+        greetingTimeout: 6000,
+        socketTimeout: 8000,
         auth: {
           user: env.SMTP_USER,
           pass: env.SMTP_PASS,
@@ -28,19 +31,24 @@ export async function dispatchOtp(
   code: string
 ): Promise<OtpDispatchResult> {
   if (channel === 'EMAIL' && smtpTransporter) {
-    await smtpTransporter.sendMail({
-      from: env.SMTP_FROM,
-      to: target,
-      subject: `Your Bairiya verification code (${purpose.replace('_', ' ')})`,
-      text: `Your Bairiya one-time verification code is ${code}. It expires in 10 minutes. Never share this code.`,
-      html: `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+    try {
+      await smtpTransporter.sendMail({
+        from: env.SMTP_FROM,
+        to: target,
+        subject: `Your Bairiya verification code (${purpose.replace('_', ' ')})`,
+        text: `Your Bairiya one-time verification code is ${code}. It expires in 10 minutes. Never share this code.`,
+        html: `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
         <h2 style="color:#0f766e;margin:0 0 8px;">Bairiya Security Verification</h2>
         <p style="color:#334155;font-size:14px;">Use this one-time code to continue (${purpose.replace('_', ' ')}):</p>
         <div style="font-size:32px;letter-spacing:8px;font-weight:700;color:#0f172a;padding:16px 0;">${code}</div>
         <p style="color:#64748b;font-size:12px;">Expires in 10 minutes. Never share this code with anyone.</p>
       </div>`,
-    });
-    return { delivered: true, provider: 'smtp' };
+      });
+      return { delivered: true, provider: 'smtp' };
+    } catch (err) {
+      logger.warn({ err, purpose }, 'SMTP email dispatch failed or timed out');
+      return { delivered: false, provider: 'smtp-failed' };
+    }
   }
 
   if (channel === 'PHONE' && env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER) {

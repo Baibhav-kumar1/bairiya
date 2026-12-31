@@ -113,7 +113,7 @@ export async function ensureDevicePreKeys(
 
     const startOpkId = (store.getRaw<number>('lastOpkId') ?? 0) + 1;
     const oneTimePreKeys: { keyId: number; publicKey: string }[] = [];
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 10; i++) {
       const keyId = startOpkId + i;
       const opk = await KeyHelper.generatePreKey(keyId);
       await store.storePreKey(keyId, opk.keyPair);
@@ -122,7 +122,7 @@ export async function ensureDevicePreKeys(
         publicKey: arrayBufferToBase64(opk.keyPair.pubKey),
       });
     }
-    await store.setRaw('lastOpkId', startOpkId + 24);
+    await store.setRaw('lastOpkId', startOpkId + 9);
 
     await uploadBundle({
       deviceId,

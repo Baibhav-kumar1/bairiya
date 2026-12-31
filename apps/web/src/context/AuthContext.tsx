@@ -92,9 +92,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthTokens(data.accessToken, data.csrfToken);
       setUser(data.user);
       setDeviceId(data.deviceId);
-      await setupCryptoForDevice(data.user.id, data.deviceId);
       if (socket) socket.disconnect();
       connectSocket(data.accessToken);
+      // Generate & upload Signal pre-keys in the background so login/signup navigates instantaneously
+      void setupCryptoForDevice(data.user.id, data.deviceId);
     },
     [connectSocket, setupCryptoForDevice, socket]
   );

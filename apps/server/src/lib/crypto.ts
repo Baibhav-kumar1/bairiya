@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 import { env } from '../config/env.js';
 
+// OWASP-recommended Argon2id baseline (fast on small cloud instances while strongly memory-hard)
 const ARGON2_OPTIONS = {
-  memoryCost: 65536, // 64 MiB
-  timeCost: 3,
+  memoryCost: 19456, // 19 MiB
+  timeCost: 2,
   parallelism: 1,
 };
 

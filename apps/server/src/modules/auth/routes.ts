@@ -234,7 +234,7 @@ authRouter.post('/register', authLimiter, async (req, res, next) => {
       },
     });
 
-    // Issue email verification OTP
+    // Issue email verification OTP asynchronously in production so SMTP latency never blocks signup
     const code = generateNumericOtp(6);
     await prisma.otpCode.create({
       data: {
@@ -245,7 +245,10 @@ authRouter.post('/register', authLimiter, async (req, res, next) => {
         expiresAt: new Date(Date.now() + 10 * 60 * 1000),
       },
     });
-    const otpDispatch = await dispatchOtp(email, 'EMAIL', 'VERIFY_EMAIL', code);
+    const devOtpCode =
+      env.NODE_ENV !== 'production' && env.DEV_EXPOSE_OTP
+        ? (await dispatchOtp(email, 'EMAIL', 'VERIFY_EMAIL', code)).devCode
+        : (void dispatchOtp(email, 'EMAIL', 'VERIFY_EMAIL', code).catch(() => {}), undefined);
 
     const { device, refreshToken, accessToken } = await createSessionForUser({
       userId: user.id,
@@ -283,7 +286,7 @@ authRouter.post('/register', authLimiter, async (req, res, next) => {
       deviceId: device.id,
       user: sanitizeUser(user),
       otpSent: true,
-      ...(otpDispatch.devCode ? { devOtpCode: otpDispatch.devCode } : {}),
+      ...(devOtpCode ? { devOtpCode } : {}),
     });
   } catch (err) {
     next(err);
@@ -693,12 +696,23 @@ authRouter.post('/otp/request', otpLimiter, async (req, res, next) => {
       },
     });
 
-    const dispatch = await dispatchOtp(normalizedTarget, channel, purpose, code);
+    if (env.NODE_ENV !== 'production' && env.DEV_EXPOSE_OTP) {
+      const dispatch = await dispatchOtp(normalizedTarget, channel, purpose, code);
+      res.json({
+        success: true,
+        message: 'If the account is eligible, a verification code has been dispatched.',
+        provider: dispatch.provider,
+        ...(dispatch.devCode ? { devOtpCode: dispatch.devCode } : {}),
+      });
+      return;
+    }
+
+    // Dispatch in background so slow/blocked SMTP never hangs the HTTP request
+    void dispatchOtp(normalizedTarget, channel, purpose, code).catch(() => {});
     res.json({
       success: true,
       message: 'If the account is eligible, a verification code has been dispatched.',
-      provider: dispatch.provider,
-      ...(dispatch.devCode ? { devOtpCode: dispatch.devCode } : {}),
+      provider: 'async',
     });
   } catch (err) {
     next(err);
