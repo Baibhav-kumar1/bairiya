@@ -63,8 +63,9 @@ function setAuthCookies(res: Response, refreshToken: string) {
 }
 
 function clearAuthCookies(res: Response) {
-  res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
-  res.clearCookie(CSRF_COOKIE, { path: '/' });
+  const secure = env.COOKIE_SAME_SITE === 'none' ? true : env.COOKIE_SECURE;
+  res.clearCookie(REFRESH_COOKIE, { path: '/api/auth', sameSite: env.COOKIE_SAME_SITE, secure });
+  res.clearCookie(CSRF_COOKIE, { path: '/', sameSite: env.COOKIE_SAME_SITE, secure });
 }
 
 function sanitizeUser(u: {
@@ -930,8 +931,8 @@ authRouter.post('/2fa/disable', requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/auth/account
-authRouter.delete('/account', requireAuth, async (req, res, next) => {
+// DELETE /api/auth/account & POST /api/auth/account/delete (POST avoids proxy stripping DELETE bodies)
+const handleDeleteAccount = async (req: import('express').Request, res: import('express').Response, next: import('express').NextFunction) => {
   try {
     const password = String(req.body?.password ?? '');
     const user = await prisma.user.findUnique({ where: { id: req.auth!.userId } });
@@ -939,9 +940,15 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    if (user.passwordHash && !(await verifyPassword(user.passwordHash, password))) {
-      res.status(401).json({ error: 'Incorrect password to confirm deletion.' });
-      return;
+    if (user.passwordHash) {
+      if (!password) {
+        res.status(400).json({ error: 'Please enter your current password to delete your account.' });
+        return;
+      }
+      if (!(await verifyPassword(user.passwordHash, password))) {
+        res.status(401).json({ error: 'Incorrect password to confirm deletion.' });
+        return;
+      }
     }
 
     await logAudit({
@@ -958,4 +965,7 @@ authRouter.delete('/account', requireAuth, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
+};
+
+authRouter.delete('/account', requireAuth, handleDeleteAccount);
+authRouter.post('/account/delete', requireAuth, handleDeleteAccount);

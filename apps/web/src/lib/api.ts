@@ -93,7 +93,14 @@ export async function apiFetch<T = unknown>(
     credentials: 'include',
   });
 
-  if (res.status === 401 && retry && !path.includes('/auth/login') && !path.includes('/auth/refresh')) {
+  if (
+    res.status === 401 &&
+    retry &&
+    !path.includes('/auth/login') &&
+    !path.includes('/auth/refresh') &&
+    !path.includes('/auth/account') &&
+    !path.includes('/auth/2fa/disable')
+  ) {
     const refreshed = await tryRefreshToken();
     if (refreshed) {
       return apiFetch<T>(path, options, false);

@@ -48,6 +48,8 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
     bio: user?.bio || '',
   });
   const [deletePw, setDeletePw] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Privacy state
   const [privacy, setPrivacy] = useState(
@@ -253,13 +255,26 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
   };
 
   const deleteAccount = async () => {
+    setDeleteError(null);
+    if (!deletePw.trim()) {
+      setDeleteError('Please enter your current password first.');
+      return;
+    }
     if (!confirm('Permanently delete your Bairiya account and all associated data? This cannot be undone.')) return;
+    setDeleting(true);
     try {
-      await apiFetch('/api/auth/account', { method: 'DELETE', body: JSON.stringify({ password: deletePw }) });
+      await apiFetch('/api/auth/account/delete', {
+        method: 'POST',
+        body: JSON.stringify({ password: deletePw }),
+      });
       await logout();
       navigate('/');
     } catch (err) {
-      flash(err instanceof ApiError ? err.message : 'Could not delete account.');
+      const msg = err instanceof ApiError ? err.message : 'Could not delete account.';
+      setDeleteError(msg);
+      flash(msg);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -388,15 +403,23 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
                       placeholder="Confirm password to delete account"
                       className={inputCls}
                       value={deletePw}
-                      onChange={(e) => setDeletePw(e.target.value)}
+                      onChange={(e) => {
+                        setDeletePw(e.target.value);
+                        setDeleteError(null);
+                      }}
                     />
                     <button
+                      type="button"
+                      disabled={deleting}
                       onClick={deleteAccount}
-                      className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium shrink-0 inline-flex items-center gap-1.5"
+                      className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-sm font-medium shrink-0 inline-flex items-center gap-1.5"
                     >
-                      <Trash2 className="w-4 h-4" /> Delete Forever
+                      <Trash2 className="w-4 h-4" /> {deleting ? 'Deleting...' : 'Delete Forever'}
                     </button>
                   </div>
+                  {deleteError && (
+                    <p className="text-xs text-rose-500 font-medium">{deleteError}</p>
+                  )}
                 </div>
               </>
             )}
