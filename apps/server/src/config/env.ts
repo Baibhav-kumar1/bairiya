@@ -67,5 +67,7 @@ if (env.NODE_ENV === 'production') {
   }
 }
 
-export const allowedOrigins = env.CLIENT_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
+export const allowedOrigins = env.CLIENT_ORIGIN.split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 export const maxUploadBytes = env.MAX_UPLOAD_SIZE_MB * 1024 * 1024;
