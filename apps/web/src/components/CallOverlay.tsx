@@ -54,11 +54,15 @@ export function CallOverlay({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const mixCtxRef = useRef<AudioContext | null>(null);
+  const micGainRef = useRef<GainNode | null>(null);
   const [hasRemoteStream, setHasRemoteStream] = useState(false);
   const [callState, setCallState] = useState<'connecting' | 'connected' | 'reconnecting' | 'error'>('connecting');
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [sharingScreen, setSharingScreen] = useState(false);
+  const [sharingTabAudio, setSharingTabAudio] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -69,6 +73,11 @@ export function CallOverlay({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const cleanupMedia = useCallback(() => {
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    mixCtxRef.current?.close().catch(() => {});
+    mixCtxRef.current = null;
+    micGainRef.current = null;
     pcRef.current?.close();
     pcRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -76,6 +85,7 @@ export function CallOverlay({
     setHasRemoteStream(false);
     setElapsedSec(0);
     setSharingScreen(false);
+    setSharingTabAudio(false);
     setMediaError(null);
   }, []);
 
@@ -317,7 +327,12 @@ export function CallOverlay({
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
-    localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
+    if (micGainRef.current) {
+      // When mixing mic + shared tab audio, mute only the mic so tab audio keeps playing!
+      micGainRef.current.gain.value = next ? 0 : 1;
+    } else {
+      localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
+    }
   };
 
   const toggleCamera = () => {
@@ -341,24 +356,118 @@ export function CallOverlay({
     }
   };
 
+  const stopScreenShare = useCallback(async () => {
+    const pc = pcRef.current;
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+
+    if (mixCtxRef.current) {
+      await mixCtxRef.current.close().catch(() => {});
+      mixCtxRef.current = null;
+      micGainRef.current = null;
+    }
+
+    // Restore original microphone audio track cleanly
+    const micTrack = localStreamRef.current?.getAudioTracks()[0];
+    if (pc && micTrack) {
+      micTrack.enabled = !muted;
+      const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+      if (audioSender) await audioSender.replaceTrack(micTrack).catch(() => {});
+    }
+
+    // Restore camera video track
+    if (pc && activeCall?.callType === 'VIDEO') {
+      const existingCam = localStreamRef.current?.getVideoTracks()[0];
+      const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (videoSender) {
+        if (existingCam && existingCam.readyState === 'live') {
+          existingCam.enabled = !camOff;
+          await videoSender.replaceTrack(existingCam).catch(() => {});
+        } else {
+          try {
+            const camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            const camTrack = camStream.getVideoTracks()[0];
+            if (camTrack) {
+              await videoSender.replaceTrack(camTrack);
+              if (localVideoRef.current) localVideoRef.current.srcObject = camStream;
+            }
+          } catch {
+            // camera unavailable
+          }
+        }
+      }
+    }
+
+    setSharingScreen(false);
+    setSharingTabAudio(false);
+  }, [activeCall, camOff, muted]);
+
   const toggleScreenShare = async () => {
-    if (!pcRef.current) return;
+    const pc = pcRef.current;
+    if (!pc) return;
     if (sharingScreen) {
-      const camStream = await navigator.mediaDevices.getUserMedia({ video: true });
-      const camTrack = camStream.getVideoTracks()[0];
-      const sender = pcRef.current.getSenders().find((s) => s.track?.kind === 'video');
-      if (sender && camTrack) await sender.replaceTrack(camTrack);
-      setSharingScreen(false);
+      await stopScreenShare();
       return;
     }
     try {
-      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      const track = display.getVideoTracks()[0];
-      const sender = pcRef.current.getSenders().find((s) => s.track?.kind === 'video');
-      if (sender && track) {
-        await sender.replaceTrack(track);
-        setSharingScreen(true);
-        track.onended = () => setSharingScreen(false);
+      const display = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30 } },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      screenStreamRef.current = display;
+      const screenVideoTrack = display.getVideoTracks()[0];
+      const screenAudioTrack = display.getAudioTracks()[0];
+
+      const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (videoSender && screenVideoTrack) {
+        await videoSender.replaceTrack(screenVideoTrack);
+      }
+
+      // Mix microphone + shared tab audio into the single WebRTC audio sender (zero renegotiation!)
+      if (screenAudioTrack) {
+        const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (audioSender && AudioCtx) {
+          const ctx = new AudioCtx();
+          mixCtxRef.current = ctx;
+          const dest = ctx.createMediaStreamDestination();
+
+          // Tab / system audio source
+          const tabSource = ctx.createMediaStreamSource(new MediaStream([screenAudioTrack]));
+          const tabGain = ctx.createGain();
+          tabGain.gain.value = 1;
+          tabSource.connect(tabGain).connect(dest);
+
+          // Microphone audio source (independently mutable via micGainRef)
+          const micTrack = localStreamRef.current?.getAudioTracks()[0];
+          if (micTrack) {
+            micTrack.enabled = true;
+            const micSource = ctx.createMediaStreamSource(new MediaStream([micTrack]));
+            const micGain = ctx.createGain();
+            micGain.gain.value = muted ? 0 : 1;
+            micGainRef.current = micGain;
+            micSource.connect(micGain).connect(dest);
+          }
+
+          const mixedTrack = dest.stream.getAudioTracks()[0];
+          if (mixedTrack) {
+            await audioSender.replaceTrack(mixedTrack);
+          }
+        }
+        setSharingTabAudio(true);
+      } else {
+        setSharingTabAudio(false);
+      }
+
+      setSharingScreen(true);
+      if (screenVideoTrack) {
+        screenVideoTrack.onended = () => {
+          void stopScreenShare();
+        };
       }
     } catch {
       // cancelled by user
@@ -469,6 +578,12 @@ export function CallOverlay({
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {sharingScreen && (
+            <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-brand-500/20 text-brand-300 border border-brand-500/30">
+              <MonitorUp className="w-3.5 h-3.5" />
+              {sharingTabAudio ? 'Screen + Tab Audio' : 'Screen (No Tab Audio)'}
+            </span>
+          )}
           <span
             className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-white/10 ${
               qualityLabel === 'Excellent'
