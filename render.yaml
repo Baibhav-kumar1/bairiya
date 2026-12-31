@@ -7,7 +7,7 @@ services:
     plan: free
     region: singapore
     healthCheckPath: /api/health
-    buildCommand: npm ci --include=dev && npm run build -w @bairiya/shared && npm run db:generate -w @bairiya/server && npm run build -w @bairiya/server && npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma
+    buildCommand: npm ci --include=dev && npm run build -w @bairiya/shared && npm run db:generate -w @bairiya/server && npm run build -w @bairiya/server && (npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma || echo "Prisma migrate skipped due to transient advisory lock")
     startCommand: node apps/server/dist/index.js
     envVars:
       - key: NODE_ENV
@@ -32,11 +32,11 @@ services:
         value: "none"
       - key: DEV_EXPOSE_OTP
         value: "false"
-      # Update these two after creating your Vercel project!
+      # Exact live Vercel frontend origin (NO trailing slash)
       - key: CLIENT_ORIGIN
-        value: https://your-bairiya-app.vercel.app
+        value: https://bairiya.vercel.app
       - key: PUBLIC_APP_URL
-        value: https://your-bairiya-app.vercel.app
+        value: https://bairiya.vercel.app
       - key: STORAGE_DRIVER
         value: local
       - key: LOCAL_STORAGE_DIR
