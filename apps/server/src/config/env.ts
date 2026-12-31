@@ -19,6 +19,8 @@ const envSchema = z.object({
   COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('strict'),
   GOOGLE_CLIENT_ID: z.string().optional().default(''),
   DEV_EXPOSE_OTP: z.string().transform((v) => v === 'true').default('true'),
+  RESEND_API_KEY: z.string().optional().default(''),
+  BREVO_API_KEY: z.string().optional().default(''),
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.coerce.number().int().optional().default(587),
   SMTP_USER: z.string().optional().default(''),

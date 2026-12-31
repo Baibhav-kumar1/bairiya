@@ -30,6 +30,77 @@ export async function dispatchOtp(
   purpose: string,
   code: string
 ): Promise<OtpDispatchResult> {
+  if (channel === 'EMAIL' && (env.RESEND_API_KEY || env.BREVO_API_KEY)) {
+    const subject = `Your Bairiya verification code (${purpose.replace('_', ' ')})`;
+    const text = `Your Bairiya one-time verification code is ${code}. It expires in 10 minutes. Never share this code.`;
+    const html = `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="color:#0f766e;margin:0 0 8px;">Bairiya Security Verification</h2>
+      <p style="color:#334155;font-size:14px;">Use this one-time code to continue (${purpose.replace('_', ' ')}):</p>
+      <div style="font-size:32px;letter-spacing:8px;font-weight:700;color:#0f172a;padding:16px 0;">${code}</div>
+      <p style="color:#64748b;font-size:12px;">Expires in 10 minutes. Never share this code with anyone.</p>
+      <p style="color:#94a3b8;font-size:11px;margin-top:16px;">Made with love by Baibhav Kumar</p>
+    </div>`;
+
+    // Resend HTTPS API (port 443 — works reliably on Render Free tier!)
+    if (env.RESEND_API_KEY) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: env.SMTP_FROM || 'Bairiya <onboarding@resend.dev>',
+            to: [target],
+            subject,
+            text,
+            html,
+          }),
+        });
+        if (!res.ok) {
+          logger.warn({ status: res.status }, 'Resend API returned non-OK');
+          return { delivered: false, provider: 'resend-error' };
+        }
+        return { delivered: true, provider: 'resend' };
+      } catch (err) {
+        logger.warn({ err }, 'Resend API error');
+        return { delivered: false, provider: 'resend-error' };
+      }
+    }
+
+    // Brevo HTTPS API (port 443 — free 300 emails/day, works on Render Free tier & sends to ANY email!)
+    if (env.BREVO_API_KEY) {
+      try {
+        const fromMatch = env.SMTP_FROM.match(/^(.*)<(.+)>$/);
+        const senderName = fromMatch ? fromMatch[1].trim().replace(/^"|"$/g, '') : 'Bairiya';
+        const senderEmail = fromMatch ? fromMatch[2].trim() : env.SMTP_USER || 'no-reply@bairiya.app';
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': env.BREVO_API_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: senderName, email: senderEmail },
+            to: [{ email: target }],
+            subject,
+            textContent: text,
+            htmlContent: html,
+          }),
+        });
+        if (!res.ok) {
+          logger.warn({ status: res.status }, 'Brevo API returned non-OK');
+          return { delivered: false, provider: 'brevo-error' };
+        }
+        return { delivered: true, provider: 'brevo' };
+      } catch (err) {
+        logger.warn({ err }, 'Brevo API error');
+        return { delivered: false, provider: 'brevo-error' };
+      }
+    }
+  }
+
   if (channel === 'EMAIL' && smtpTransporter) {
     try {
       await smtpTransporter.sendMail({

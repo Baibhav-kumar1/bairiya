@@ -54,3 +54,8 @@ services:
         value: mesh
       - key: GOOGLE_CLIENT_ID
         sync: false
+      # HTTPS Email API (port 443 — recommended on Render Free tier since SMTP 465/587 is blocked!)
+      - key: BREVO_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
