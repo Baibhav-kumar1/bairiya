@@ -519,7 +519,9 @@ conversationsRouter.get('/:id/messages', async (req, res, next) => {
       orderBy: { serverSeq: 'desc' },
       take: limit,
       include: {
-        envelopes: true,
+        envelopes: {
+          where: { recipientUserId: req.auth!.userId },
+        },
         reactions: { select: { emoji: true, userId: true } },
         receipts: { select: { userId: true, status: true, updatedAt: true } },
         attachments: { select: { id: true, sizeBytes: true, scanStatus: true, sha256Ciphertext: true } },
@@ -537,7 +539,7 @@ conversationsRouter.get('/:id/messages', async (req, res, next) => {
   }
 });
 
-// Shared idempotent message creation function (used by both REST & Socket.IO)
+// Shared idempotent message creation function (optimized for minimal DB round-trips)
 export async function persistAndDispatchMessage(params: {
   senderId: string;
   senderDeviceId: string;
@@ -545,31 +547,17 @@ export async function persistAndDispatchMessage(params: {
 }) {
   const { senderId, senderDeviceId, input } = params;
 
-  // Idempotency check by unique clientMessageId
-  const existing = await prisma.message.findUnique({
-    where: { clientMessageId: input.clientMessageId },
-    include: {
-      envelopes: true,
-      reactions: { select: { emoji: true, userId: true } },
-      receipts: { select: { userId: true, status: true, updatedAt: true } },
-      attachments: { select: { id: true, sizeBytes: true, scanStatus: true, sha256Ciphertext: true } },
-    },
-  });
-  if (existing) {
-    return { message: formatMessage(existing, senderId, senderDeviceId), duplicate: true };
-  }
-
-  const membership = await requireMember(input.conversationId, senderId);
-  if (!membership) {
-    throw Object.assign(new Error('Not a member of this conversation'), { status: 403 });
-  }
-
+  // Single query for conversation + active members (eliminates redundant membership query)
   const conversation = await prisma.conversation.findUnique({
     where: { id: input.conversationId },
     include: { members: { where: { leftAt: null } } },
   });
   if (!conversation) {
     throw Object.assign(new Error('Conversation not found'), { status: 404 });
+  }
+  const membership = conversation.members.find((m) => m.userId === senderId);
+  if (!membership) {
+    throw Object.assign(new Error('Not a member of this conversation'), { status: 403 });
   }
 
   if (
@@ -597,90 +585,119 @@ export async function persistAndDispatchMessage(params: {
     }
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const updatedConv = await tx.conversation.update({
-      where: { id: input.conversationId },
-      data: { messageSeq: { increment: 1 }, lastMessageAt: new Date() },
-      select: { messageSeq: true },
-    });
-
-    const msg = await tx.message.create({
-      data: {
-        clientMessageId: input.clientMessageId,
-        conversationId: input.conversationId,
-        senderId,
-        senderDeviceId,
-        messageType: input.messageType,
-        replyToId: input.replyToId ?? null,
-        forwardedFromId: input.forwardedFromId ?? null,
-        expiresAt: input.expiresInSeconds ? new Date(Date.now() + input.expiresInSeconds * 1000) : null,
-        serverSeq: updatedConv.messageSeq,
-        envelopes: {
-          create: input.envelopes.map((e) => ({
-            recipientUserId: e.recipientUserId,
-            recipientDeviceId: e.recipientDeviceId ?? null,
-            envelopeType: e.envelopeType,
-            ciphertext: e.ciphertext,
-            iv: e.iv ?? null,
-            headerJson: e.headerJson ?? null,
-          })),
-        },
-      },
-      include: {
-        envelopes: true,
-        reactions: { select: { emoji: true, userId: true } },
-        receipts: { select: { userId: true, status: true, updatedAt: true } },
-        attachments: { select: { id: true, sizeBytes: true, scanStatus: true, sha256Ciphertext: true } },
-      },
-    });
-
-    if (input.attachmentIds?.length) {
-      await tx.encryptedAttachment.updateMany({
-        where: { id: { in: input.attachmentIds }, uploaderId: senderId, conversationId: input.conversationId },
-        data: { messageId: msg.id },
+  let created;
+  try {
+    created = await prisma.$transaction(async (tx) => {
+      const updatedConv = await tx.conversation.update({
+        where: { id: input.conversationId },
+        data: { messageSeq: { increment: 1 }, lastMessageAt: new Date() },
+        select: { messageSeq: true },
       });
-    }
 
-    // Advance sender's read pointer
-    await tx.conversationMember.update({
-      where: { id: membership.id },
-      data: { lastReadSeq: updatedConv.messageSeq, lastReadMessageId: msg.id, lastReadAt: new Date() },
+      const msg = await tx.message.create({
+        data: {
+          clientMessageId: input.clientMessageId,
+          conversationId: input.conversationId,
+          senderId,
+          senderDeviceId,
+          messageType: input.messageType,
+          replyToId: input.replyToId ?? null,
+          forwardedFromId: input.forwardedFromId ?? null,
+          expiresAt: input.expiresInSeconds ? new Date(Date.now() + input.expiresInSeconds * 1000) : null,
+          serverSeq: updatedConv.messageSeq,
+          envelopes: {
+            create: input.envelopes.map((e) => ({
+              recipientUserId: e.recipientUserId,
+              recipientDeviceId: e.recipientDeviceId ?? null,
+              envelopeType: e.envelopeType,
+              ciphertext: e.ciphertext,
+              iv: e.iv ?? null,
+              headerJson: e.headerJson ?? null,
+            })),
+          },
+        },
+        include: {
+          envelopes: true,
+          reactions: { select: { emoji: true, userId: true } },
+          receipts: { select: { userId: true, status: true, updatedAt: true } },
+          attachments: { select: { id: true, sizeBytes: true, scanStatus: true, sha256Ciphertext: true } },
+        },
+      });
+
+      if (input.attachmentIds?.length) {
+        await tx.encryptedAttachment.updateMany({
+          where: { id: { in: input.attachmentIds }, uploaderId: senderId, conversationId: input.conversationId },
+          data: { messageId: msg.id },
+        });
+      }
+
+      return msg;
     });
+  } catch (err: unknown) {
+    // Idempotent handling: if clientMessageId already exists, return the existing message cleanly
+    const code = (err as { code?: string })?.code;
+    if (code === 'P2002') {
+      const existing = await prisma.message.findUnique({
+        where: { clientMessageId: input.clientMessageId },
+        include: {
+          envelopes: true,
+          reactions: { select: { emoji: true, userId: true } },
+          receipts: { select: { userId: true, status: true, updatedAt: true } },
+          attachments: { select: { id: true, sizeBytes: true, scanStatus: true, sha256Ciphertext: true } },
+        },
+      });
+      if (existing) {
+        return { message: formatMessage(existing, senderId, senderDeviceId), duplicate: true };
+      }
+    }
+    throw err;
+  }
 
-    return msg;
-  });
-
-  // Deliver per-recipient encrypted envelopes via Socket.IO
-  const cache = getCache();
+  // 1. Emit immediately to ALL members synchronously (zero blocking DB/push awaits before delivery!)
   for (const member of conversation.members) {
     const memberMsg = formatMessage(created, member.userId);
     emitToUser(member.userId, 'message:new', memberMsg);
-
-    if (member.userId !== senderId && !member.isMuted) {
-      const isOnline = await cache.isOnline(member.userId);
-      const isMentioned = input.mentionedUserIds?.includes(member.userId);
-      if (isMentioned) {
-        await prisma.notification.create({
-          data: {
-            userId: member.userId,
-            type: 'MENTION',
-            title: 'You were mentioned',
-            bodyPreview: 'Open Bairiya to view this encrypted mention.',
-            referenceId: conversation.id,
-          },
-        });
-      }
-      if (!isOnline) {
-        // Privacy-first notification: NO message plaintext ever!
-        await sendPushNotification(member.userId, {
-          title: conversation.type === 'GROUP' ? conversation.title || 'New group message' : 'Bairiya',
-          body: isMentioned ? 'You were mentioned in an encrypted message' : 'New encrypted message',
-          tag: `conv-${conversation.id}`,
-          url: `/app/c/${conversation.id}`,
-        });
-      }
-    }
   }
+
+  // 2. Update sender read pointer, mentions, & offline push notifications in the background
+  void (async () => {
+    try {
+      await prisma.conversationMember.update({
+        where: { id: membership.id },
+        data: { lastReadSeq: created.serverSeq, lastReadMessageId: created.id, lastReadAt: new Date() },
+      });
+      const cache = getCache();
+      await Promise.all(
+        conversation.members
+          .filter((member) => member.userId !== senderId && !member.isMuted)
+          .map(async (member) => {
+            const isOnline = await cache.isOnline(member.userId);
+            const isMentioned = input.mentionedUserIds?.includes(member.userId);
+            if (isMentioned) {
+              await prisma.notification.create({
+                data: {
+                  userId: member.userId,
+                  type: 'MENTION',
+                  title: 'You were mentioned',
+                  bodyPreview: 'Open Bairiya to view this encrypted mention.',
+                  referenceId: conversation.id,
+                },
+              });
+            }
+            if (!isOnline) {
+              await sendPushNotification(member.userId, {
+                title: conversation.type === 'GROUP' ? conversation.title || 'New group message' : 'Bairiya',
+                body: isMentioned ? 'You were mentioned in an encrypted message' : 'New encrypted message',
+                tag: `conv-${conversation.id}`,
+                url: `/app/c/${conversation.id}`,
+              });
+            }
+          })
+      );
+    } catch {
+      // background side effects must never break delivery
+    }
+  })();
 
   return { message: formatMessage(created, senderId, senderDeviceId), duplicate: false };
 }
