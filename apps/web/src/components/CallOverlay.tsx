@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Brand';
 import { apiFetch } from '../lib/api';
+import { startIncomingRingtone, startRingbackTone, stopRingtone } from '../lib/sounds';
 import type { IncomingCallEvent } from '../types';
 
 export interface ActiveCallSession {
@@ -72,7 +73,22 @@ export function CallOverlay({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  // Play ringtone for incoming calls & gentle ringback tone for outgoing calls
+  useEffect(() => {
+    if (incomingCall && !activeCall) {
+      void startIncomingRingtone();
+      return () => stopRingtone();
+    }
+    if (activeCall && activeCall.direction === 'outgoing' && callState === 'connecting') {
+      startRingbackTone();
+      return () => stopRingtone();
+    }
+    stopRingtone();
+    return undefined;
+  }, [incomingCall, activeCall, callState]);
+
   const cleanupMedia = useCallback(() => {
+    stopRingtone();
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
     mixCtxRef.current?.close().catch(() => {});

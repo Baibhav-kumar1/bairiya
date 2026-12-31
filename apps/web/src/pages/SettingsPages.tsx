@@ -20,6 +20,20 @@ import {
 import { Avatar } from '../components/Brand';
 import { MadeWithLove } from '../components/MadeWithLove';
 import { disableAppLock, isAppLockEnabled, setAppLockPin, triggerManualAppLock } from '../components/AppLockGate';
+import {
+  getCustomSound,
+  getSelectedCallTone,
+  getSelectedMessageTone,
+  playMessageSound,
+  removeCustomSound,
+  saveCustomSound,
+  setSelectedCallTone,
+  setSelectedMessageTone,
+  startIncomingRingtone,
+  stopRingtone,
+  type CallTonePreset,
+  type MessageTonePreset,
+} from '../lib/sounds';
 import { apiFetch, ApiError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -85,6 +99,10 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [appLockOn, setAppLockOn] = useState(() => isAppLockEnabled());
   const [newLockPin, setNewLockPin] = useState('');
+  const [callTone, setCallTone] = useState<CallTonePreset>(() => getSelectedCallTone());
+  const [msgTone, setMsgTone] = useState<MessageTonePreset>(() => getSelectedMessageTone());
+  const [customCallName, setCustomCallName] = useState<string | null>(null);
+  const [customMsgName, setCustomMsgName] = useState<string | null>(null);
 
   // Devices & login history
   const [devices, setDevices] = useState<
@@ -117,6 +135,11 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
         .then((r) => setBackupStatus(r.backup ? `Last backup: ${new Date(r.backup.updatedAt).toLocaleString()}` : 'No encrypted backup saved yet'))
         .catch(() => {});
     }
+    if (tab === 'notifications') {
+      getCustomSound('call').then((s) => setCustomCallName(s?.name ?? null));
+      getCustomSound('message').then((s) => setCustomMsgName(s?.name ?? null));
+    }
+    return () => stopRingtone();
   }, [tab]);
 
   const saveProfile = async (e: React.FormEvent) => {
@@ -699,6 +722,157 @@ export function SettingsPage({ initialTab = 'profile' }: { initialTab?: Tab }) {
                 >
                   Enable Browser / PWA Push Alerts
                 </button>
+
+                <div className="pt-5 border-t border-slate-200 dark:border-white/10 space-y-4">
+                  <div>
+                    <h3 className="text-base font-semibold">Ringtones & Alert Sounds</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Choose a built-in tone or upload your own MP3/WAV/M4A file (stored privately on this device).
+                    </p>
+                  </div>
+
+                  {/* Call Ringtone */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-black/25 border border-slate-200 dark:border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium">Incoming Call Ringtone</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#0f181d] border border-slate-200 dark:border-white/10 text-xs"
+                          value={callTone}
+                          onChange={(e) => {
+                            const val = e.target.value as CallTonePreset;
+                            setCallTone(val);
+                            setSelectedCallTone(val);
+                          }}
+                        >
+                          <option value="calm">Calm Pulse (Default)</option>
+                          <option value="classic">Classic Bell</option>
+                          <option value="soft">Soft Chimes</option>
+                          {customCallName && <option value="custom">Custom: {customCallName}</option>}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void startIncomingRingtone(callTone)}
+                          className="px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-medium"
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={stopRingtone}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-white/15 text-xs"
+                        >
+                          Stop
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="px-3 py-1.5 rounded-xl border border-dashed border-brand-500/50 text-brand-600 dark:text-brand-400 cursor-pointer hover:bg-brand-500/10">
+                        Upload Custom Call Ringtone
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const info = await saveCustomSound('call', file);
+                              setCustomCallName(info.name);
+                              setCallTone('custom');
+                              flash(`Saved call ringtone: ${info.name}`);
+                            } catch (err) {
+                              flash(err instanceof Error ? err.message : 'Upload failed.');
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {customCallName && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeCustomSound('call');
+                            setCustomCallName(null);
+                            setCallTone('calm');
+                            flash('Reset call ringtone to default.');
+                          }}
+                          className="text-rose-500 hover:underline"
+                        >
+                          Remove custom
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Message Alert Sound */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-black/25 border border-slate-200 dark:border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium">New Message Alert Sound</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#0f181d] border border-slate-200 dark:border-white/10 text-xs"
+                          value={msgTone}
+                          onChange={(e) => {
+                            const val = e.target.value as MessageTonePreset;
+                            setMsgTone(val);
+                            setSelectedMessageTone(val);
+                          }}
+                        >
+                          <option value="pop">Crystal Pop (Default)</option>
+                          <option value="ding">Soft Ding</option>
+                          <option value="note">Dual Note</option>
+                          <option value="silent">Silent</option>
+                          {customMsgName && <option value="custom">Custom: {customMsgName}</option>}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void playMessageSound(msgTone)}
+                          className="px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-medium"
+                        >
+                          Preview
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="px-3 py-1.5 rounded-xl border border-dashed border-brand-500/50 text-brand-600 dark:text-brand-400 cursor-pointer hover:bg-brand-500/10">
+                        Upload Custom Message Sound
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const info = await saveCustomSound('message', file);
+                              setCustomMsgName(info.name);
+                              setMsgTone('custom');
+                              flash(`Saved message sound: ${info.name}`);
+                            } catch (err) {
+                              flash(err instanceof Error ? err.message : 'Upload failed.');
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {customMsgName && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeCustomSound('message');
+                            setCustomMsgName(null);
+                            setMsgTone('pop');
+                            flash('Reset message sound to default.');
+                          }}
+                          className="text-rose-500 hover:underline"
+                        >
+                          Remove custom
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </main>

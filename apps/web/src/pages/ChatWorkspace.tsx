@@ -60,6 +60,7 @@ import { triggerManualAppLock, isAppLockEnabled } from '../components/AppLockGat
 import { CallOverlay, type ActiveCallSession } from '../components/CallOverlay';
 import { QrModal } from '../components/QrModal';
 import { apiDownloadWithProgress, apiFetch, apiUploadWithProgress } from '../lib/api';
+import { playMessageSound } from '../lib/sounds';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -104,6 +105,10 @@ export function ChatWorkspace({ initialSection = 'chats' }: { initialSection?: S
   const [section, setSection] = useState<SidebarSection>(initialSection);
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const conversationsRef = useRef<ConversationItem[]>([]);
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
   const [activeConvId, setActiveConvId] = useState<string | null>(routeConvId || null);
   const [messages, setMessages] = useState<DecryptedMessageItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -364,6 +369,10 @@ export function ChatWorkspace({ initialSection = 'chats' }: { initialSection?: S
         }
       } else if (msg.senderId !== user.id) {
         socket.emit('message:delivered', { conversationId: msg.conversationId, messageId: msg.id });
+        const targetConv = conversationsRef.current.find((c) => c.id === msg.conversationId);
+        if (user.notifications.soundEnabled && !targetConv?.isMuted) {
+          void playMessageSound();
+        }
         // Show non-sensitive notification
         if (user.notifications.desktopNotifications && 'Notification' in window && Notification.permission === 'granted') {
           new Notification('Bairiya', { body: 'New encrypted message', icon: '/bairiya-icon.svg' });
