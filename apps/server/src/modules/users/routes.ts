@@ -27,6 +27,35 @@ const avatarUpload = multer({
   },
 });
 
+// Public unguessable UUID avatar image route (placed BEFORE requireAuth so <img> tags render cleanly!)
+usersRouter.get('/avatar/*', async (req, res, next) => {
+  try {
+    const rawParam = (req.params as Record<string, string | string[]>)[0] ?? req.path.replace(/^\/avatar\//, '');
+    const key = decodeURIComponent(Array.isArray(rawParam) ? rawParam.join('/') : rawParam).replace(/^\/+/, '');
+    if (!key.startsWith('avatars/') || key.includes('..')) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const buf = await getEncryptedBlob(key);
+    if (!buf) {
+      res.status(404).json({ error: 'Avatar not found' });
+      return;
+    }
+    let mime = 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50) mime = 'image/png';
+    else if (buf[0] === 0x47 && buf[1] === 0x49) mime = 'image/gif';
+    else if (buf[8] === 0x57 && buf[9] === 0x45) mime = 'image/webp';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.removeHeader('Pragma');
+    res.removeHeader('Expires');
+    res.send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
 usersRouter.use(requireAuth);
 
 // PATCH /api/users/me/profile
@@ -88,39 +117,12 @@ usersRouter.post('/me/avatar', uploadLimiter, avatarUpload.single('avatar'), asy
     }
     const key = generateStorageKey('avatars');
     await putEncryptedBlob(key, req.file.buffer);
-    const avatarUrl = `/api/users/avatar/${encodeURIComponent(key)}`;
+    const avatarUrl = `/api/users/avatar/${key}`;
     await prisma.user.update({
       where: { id: req.auth!.userId },
       data: { avatarUrl },
     });
     res.json({ avatarUrl });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// GET /api/users/avatar/:key(*)
-usersRouter.get('/avatar/*', async (req, res, next) => {
-  try {
-    const rawParam = (req.params as Record<string, string | string[]>)[0] ?? req.path.replace('/avatar/', '');
-    const key = decodeURIComponent(Array.isArray(rawParam) ? rawParam.join('/') : rawParam);
-    if (!key.startsWith('avatars/')) {
-      res.status(404).json({ error: 'Not found' });
-      return;
-    }
-    const buf = await getEncryptedBlob(key);
-    if (!buf) {
-      res.status(404).json({ error: 'Avatar not found' });
-      return;
-    }
-    // Simple magic-byte MIME detection
-    let mime = 'image/jpeg';
-    if (buf[0] === 0x89 && buf[1] === 0x50) mime = 'image/png';
-    else if (buf[0] === 0x47 && buf[1] === 0x49) mime = 'image/gif';
-    else if (buf[8] === 0x57 && buf[9] === 0x45) mime = 'image/webp';
-    res.setHeader('Content-Type', mime);
-    res.setHeader('Cache-Control', 'private, max-age=86400');
-    res.send(buf);
   } catch (err) {
     next(err);
   }

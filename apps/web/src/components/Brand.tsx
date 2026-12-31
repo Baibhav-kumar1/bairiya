@@ -57,6 +57,12 @@ export function Avatar({
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   online?: boolean;
 }) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const dims =
     size === 'xs'
       ? 'w-7 h-7 text-xs'
@@ -80,10 +86,11 @@ export function Avatar({
 
   return (
     <div className={`relative shrink-0 ${dims}`}>
-      {src ? (
+      {src && !imgFailed ? (
         <img
           src={resolveAssetUrl(src) || src}
           alt={name}
+          onError={() => setImgFailed(true)}
           className={`${dims} rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10`}
         />
       ) : (
